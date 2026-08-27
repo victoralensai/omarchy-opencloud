@@ -4,6 +4,8 @@ An Omarchy bar plugin for the official OpenCloud Desktop client. It monitors
 all configured accounts and sync spaces, so it is not tied to a particular
 OpenCloud server.
 
+![OpenCloud panel showing sync status, accounts, spaces, and recent activity](preview.png)
+
 ## Features
 
 - Live per-space sync state from the OpenCloud Desktop local socket
