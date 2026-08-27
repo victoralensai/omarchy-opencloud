@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+
+repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$repo_dir"
+
+omarchy plugin validate .
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+node tests/test_model.js
+
+if command -v qmllint >/dev/null 2>&1; then
+  qmllint -I /usr/share/omarchy/shell Panel.qml Service.qml
+elif [ -x /usr/lib/qt6/bin/qmllint ]; then
+  /usr/lib/qt6/bin/qmllint -I /usr/share/omarchy/shell Panel.qml Service.qml
+fi
+

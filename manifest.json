@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "victor.opencloud",
+  "name": "OpenCloud",
+  "version": "1.0.0",
+  "author": "Victor",
+  "license": "MIT",
+  "description": "OpenCloud status, local storage usage, controls, and recent synced files.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "OpenCloud",
+    "description": "Monitor every configured OpenCloud account and open recent sync activity.",
+    "category": "Files",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "refreshIntervalSec": 60
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 10,
+        "max": 3600,
+        "step": 5,
+        "defaultValue": 60
+      }
+    ]
+  }
+}

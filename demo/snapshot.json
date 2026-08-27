@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "generatedTs": 1787752800,
+  "detailsIncluded": true,
+  "installed": true,
+  "client": {
+    "state": "running",
+    "running": true,
+    "socketReachable": true,
+    "version": "3.0.3.0:1.1",
+    "protocolVersion": "1.1"
+  },
+  "accounts": [
+    {
+      "id": "account-demo",
+      "host": "cloud.example.org",
+      "url": "https://cloud.example.org",
+      "signedOut": false,
+      "state": "syncing"
+    }
+  ],
+  "aggregate": {
+    "state": "syncing",
+    "accountCount": 1,
+    "spaceCount": 2,
+    "syncingCount": 1,
+    "pausedCount": 0,
+    "warningCount": 0,
+    "errorCount": 0,
+    "unknownCount": 0,
+    "lastCompletedSyncTs": 1787752740
+  },
+  "spaces": [
+    {
+      "id": "space-personal",
+      "accountId": "account-demo",
+      "name": "Personal",
+      "localPath": "/home/demo/OpenCloud/Personal",
+      "exists": true,
+      "paused": false,
+      "state": "syncing",
+      "stateSource": "socket",
+      "lastRunStartedTs": 1787752760,
+      "lastCompletedSyncTs": 1787752740,
+      "localUsageBytes": 147849216
+    },
+    {
+      "id": "space-projects",
+      "accountId": "account-demo",
+      "name": "Projects",
+      "localPath": "/home/demo/OpenCloud/Projects",
+      "exists": true,
+      "paused": false,
+      "state": "up_to_date",
+      "stateSource": "socket",
+      "lastRunStartedTs": 1787752700,
+      "lastCompletedSyncTs": 1787752740,
+      "localUsageBytes": 52428800
+    }
+  ],
+  "activities": [
+    {
+      "occurredTs": 1787752790,
+      "spaceId": "space-personal",
+      "name": "notes.md",
+      "relativePath": "Notes/notes.md",
+      "absolutePath": "/home/demo/OpenCloud/Personal/Notes/notes.md",
+      "fromPath": "",
+      "action": "update",
+      "direction": "upload",
+      "result": "success",
+      "detail": "",
+      "source": "sync_log"
+    },
+    {
+      "occurredTs": 1787752720,
+      "spaceId": "space-projects",
+      "name": "brief.pdf",
+      "relativePath": "Briefs/brief.pdf",
+      "absolutePath": "/home/demo/OpenCloud/Projects/Briefs/brief.pdf",
+      "fromPath": "",
+      "action": "create",
+      "direction": "download",
+      "result": "success",
+      "detail": "",
+      "source": "sync_log"
+    }
+  ],
+  "localUsageBytes": 200278016,
+  "warnings": []
+}
