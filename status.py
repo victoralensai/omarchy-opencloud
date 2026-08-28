@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from typing import Callable, Iterable
+import unicodedata
 from urllib.parse import urlparse
 
 
@@ -26,8 +27,68 @@ DEFAULT_CONFIG_PATH = Path.home() / ".config" / "OpenCloud" / "opencloud.cfg"
 LOG_NAME = ".OpenCloudSync.log"
 MAX_LOG_BYTES = 1024 * 1024
 DEFAULT_ACTIVITY_LIMIT = 25
+MAX_ACTIVITY_LIMIT = 100
 SOCKET_CONNECT_TIMEOUT = 0.25
 SOCKET_TOTAL_TIMEOUT = 1.0
+
+MAX_CONFIG_BYTES = 1024 * 1024
+MAX_CONFIG_LINES = 8192
+MAX_CONFIG_LINE_BYTES = 64 * 1024
+MAX_CONFIG_ASSIGNMENTS = 4096
+MAX_CONFIG_KEY_CHARS = 256
+MAX_RETAINED_CONFIG_FIELDS = 1024
+MAX_ACCOUNTS = 32
+MAX_SPACES = 128
+MAX_WARNINGS = 128
+MAX_URL_CHARS = 2048
+MAX_HOST_CHARS = 253
+MAX_DISPLAY_CHARS = 255
+MAX_PATH_CHARS = 4096
+MAX_IDENTIFIER_CHARS = 256
+MAX_WARNING_CODE_CHARS = 64
+MAX_WARNING_MESSAGE_CHARS = 256
+MAX_WARNING_CONTEXT_CHARS = 256
+MAX_VERSION_CHARS = 128
+MAX_PROTOCOL_VERSION_CHARS = 64
+MAX_SOCKET_BYTES = 1024 * 1024
+MAX_SOCKET_LINES = 512
+MAX_SOCKET_LINE_BYTES = 8192
+MAX_LOG_LINES = 8192
+MAX_LOG_LINE_CHARS = 16384
+MAX_LOG_FIELDS = 64
+MAX_OUTPUT_BYTES = 2 * 1024 * 1024
+MAX_SCANNED_FILES = 250000
+MAX_SAFE_INTEGER = 9007199254740991
+
+CLIENT_STATES = {
+    "checking", "not_installed", "not_configured", "signed_out", "starting",
+    "stopping", "stopped", "running", "unavailable", "up_to_date", "syncing",
+    "paused", "partially_paused", "warning", "error", "excluded", "configured",
+    "unknown",
+}
+SPACE_STATES = {
+    "up_to_date", "syncing", "paused", "warning", "error", "excluded", "unknown",
+}
+STATE_SOURCES = {"none", "config", "socket"}
+ACTIVITY_ACTIONS = {"create", "update", "move", "delete", "conflict", "error", "modified"}
+ACTIVITY_DIRECTIONS = {"upload", "download", "local"}
+ACTIVITY_RESULTS = {"success", "conflict", "error", "unknown"}
+ACTIVITY_SOURCES = {"sync_log", "local_mtime"}
+
+CONFIG_FIELDS = {
+    "Accounts": {
+        "url": MAX_URL_CHARS,
+        "uuid": MAX_IDENTIFIER_CHARS,
+        "userexplicitlysignedout": 16,
+    },
+    "Folders": {
+        "localpath": MAX_PATH_CHARS,
+        "accountuuid": MAX_IDENTIFIER_CHARS,
+        "displaystring": MAX_DISPLAY_CHARS,
+        "paused": 16,
+        "spaceid": MAX_IDENTIFIER_CHARS,
+    },
+}
 
 RUN_MARKER = re.compile(
     r"^#=#=#=# Syncrun (?P<kind>started|finished) (?P<timestamp>\S+)", re.IGNORECASE
@@ -69,9 +130,47 @@ class SocketResult:
   error_code: str = ""
 
 
+class InputLimitError(Exception):
+  def __init__(self, code: str, message: str):
+    super().__init__(message)
+    self.code = bounded_string(code, MAX_WARNING_CODE_CHARS)
+    self.message = display_text(message, MAX_WARNING_MESSAGE_CHARS)
+
+
+def bounded_string(value: object, max_chars: int) -> str:
+  return str(value or "").replace("\0", "")[:max_chars]
+
+
+def display_text(value: object, max_chars: int = MAX_DISPLAY_CHARS) -> str:
+  clean = "".join(
+      " " if unicodedata.category(char).startswith("C") else char
+      for char in str(value or "")
+  )
+  return " ".join(clean.split())[:max_chars]
+
+
+def bounded_enum(value: object, allowed: set[str], fallback: str) -> str:
+  token = bounded_string(value, 64)
+  return token if token in allowed else fallback
+
+
+def bounded_nonnegative_int(value: object) -> int:
+  try:
+    number = int(value)
+  except (TypeError, ValueError, OverflowError):
+    return 0
+  return max(0, min(MAX_SAFE_INTEGER, number))
+
+
 def warning(code: str, message: str, **context: str) -> dict:
-  value = {"code": code, "message": message}
-  value.update({key: str(item) for key, item in context.items() if item})
+  value = {
+      "code": bounded_string(code, MAX_WARNING_CODE_CHARS),
+      "message": display_text(message, MAX_WARNING_MESSAGE_CHARS),
+  }
+  value.update({
+      bounded_string(key, MAX_WARNING_CODE_CHARS): display_text(item, MAX_WARNING_CONTEXT_CHARS)
+      for key, item in context.items() if item
+  })
   return value
 
 
@@ -96,20 +195,52 @@ def read_relevant_sections(path: Path) -> tuple[bool, dict[str, dict[str, str]]]
   sections = {"Accounts": {}, "Folders": {}}
   current = ""
   try:
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
-      for raw_line in handle:
-        line = raw_line.rstrip("\r\n")
-        if line.startswith("[") and line.endswith("]"):
-          name = line[1:-1].strip()
-          current = name if name in sections else ""
-          continue
-        if not current or not line or line.lstrip().startswith(("#", ";")):
-          continue
-        key, separator, value = line.partition("=")
-        if separator:
-          sections[current][key.strip()] = value.strip()
+    with path.open("rb") as handle:
+      content = handle.read(MAX_CONFIG_BYTES + 1)
   except OSError:
     return False, sections
+
+  if len(content) > MAX_CONFIG_BYTES:
+    raise InputLimitError("config_limit_exceeded", "OpenCloud configuration exceeds the safe byte limit")
+  raw_lines = content.splitlines()
+  if len(raw_lines) > MAX_CONFIG_LINES:
+    raise InputLimitError("config_limit_exceeded", "OpenCloud configuration has too many lines")
+
+  assignments = 0
+  retained = 0
+  for raw_line in raw_lines:
+    if len(raw_line) > MAX_CONFIG_LINE_BYTES:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains an oversized line")
+    line = raw_line.decode("utf-8", errors="replace").rstrip("\r")
+    if line.startswith("[") and line.endswith("]"):
+      name = line[1:-1].strip()
+      current = name if name in sections else ""
+      continue
+    if not current or not line or line.lstrip().startswith(("#", ";")):
+      continue
+    key, separator, value = line.partition("=")
+    if not separator:
+      continue
+    assignments += 1
+    if assignments > MAX_CONFIG_ASSIGNMENTS:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains too many fields")
+    key = key.strip()
+    if len(key) > MAX_CONFIG_KEY_CHARS:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains an oversized field name")
+    index, field_separator, field_name = key.rpartition("\\")
+    if not field_separator:
+      continue
+    field_limit = CONFIG_FIELDS[current].get(field_name.lower())
+    if field_limit is None:
+      continue
+    index = index.strip()
+    value = value.strip()
+    if not index or len(index) > MAX_IDENTIFIER_CHARS or len(value) > field_limit:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains an oversized recognized field")
+    retained += 1
+    if retained > MAX_RETAINED_CONFIG_FIELDS:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains too many recognized fields")
+    sections[current][key] = value
   return True, sections
 
 
@@ -138,22 +269,31 @@ def discover_configuration(path: Path) -> tuple[list[Account], list[Space], list
   uuids = indexed_values(account_entries, "uuid")
   signed_out_values = indexed_values(account_entries, "userExplicitlySignedOut")
 
+  account_indexes = sorted(urls, key=_index_sort_key)
+  if len(account_indexes) > MAX_ACCOUNTS:
+    raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains too many accounts")
+
   accounts: list[Account] = []
   account_by_uuid: dict[str, Account] = {}
-  for index in sorted(urls, key=_index_sort_key):
-    url = urls[index].strip()
+  for index in account_indexes:
+    url = bounded_string(urls[index].strip(), MAX_URL_CHARS)
     parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+    if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+        or parsed.username is not None or parsed.password is not None):
       warnings.append(warning("invalid_account_url", "An OpenCloud account URL is invalid"))
       continue
-    uuid_raw = uuids.get(index, "")
+    host = bounded_string(parsed.hostname, MAX_HOST_CHARS)
+    if not host or len(parsed.hostname) > MAX_HOST_CHARS:
+      warnings.append(warning("invalid_account_url", "An OpenCloud account URL is invalid"))
+      continue
+    uuid_raw = bounded_string(uuids.get(index, ""), MAX_IDENTIFIER_CHARS)
     identity_seed = uuid_raw or f"{index}:{url}"
     account = Account(
         id=stable_id("account", identity_seed),
-        config_index=index,
+        config_index=bounded_string(index, MAX_IDENTIFIER_CHARS),
         uuid_raw=uuid_raw,
         url=url.rstrip("/"),
-        host=parsed.hostname,
+        host=host,
         signed_out=parse_bool(signed_out_values.get(index, "false")),
     )
     account.state = "signed_out" if account.signed_out else "configured"
@@ -168,10 +308,14 @@ def discover_configuration(path: Path) -> tuple[list[Account], list[Space], list
   paused_values = indexed_values(folder_entries, "paused")
   space_ids = indexed_values(folder_entries, "spaceId")
 
+  space_indexes = sorted(local_paths, key=_index_sort_key)
+  if len(space_indexes) > MAX_SPACES:
+    raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains too many sync spaces")
+
   spaces: list[Space] = []
   seen_paths: set[tuple[str, str]] = set()
-  for index in sorted(local_paths, key=_index_sort_key):
-    uuid_raw = folder_accounts.get(index, "")
+  for index in space_indexes:
+    uuid_raw = bounded_string(folder_accounts.get(index, ""), MAX_IDENTIFIER_CHARS)
     account = account_by_uuid.get(uuid_raw)
     if not account:
       warnings.append(
@@ -179,15 +323,19 @@ def discover_configuration(path: Path) -> tuple[list[Account], list[Space], list
       )
       continue
     raw_path = os.path.expandvars(os.path.expanduser(local_paths[index]))
+    if not raw_path or len(raw_path) > MAX_PATH_CHARS:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration contains an oversized local path")
     local_path = Path(raw_path).resolve(strict=False)
+    if len(str(local_path)) > MAX_PATH_CHARS:
+      raise InputLimitError("config_limit_exceeded", "OpenCloud configuration expands to an oversized local path")
     path_key = (account.id, str(local_path))
     if path_key in seen_paths:
       warnings.append(warning("duplicate_folder", "A duplicate sync folder was ignored"))
       continue
     seen_paths.add(path_key)
-    remote_space_id = space_ids.get(index, "").strip()
+    remote_space_id = bounded_string(space_ids.get(index, "").strip(), MAX_IDENTIFIER_CHARS)
     identity_seed = f"{account.id}:{remote_space_id or local_path}"
-    name = display_names.get(index, "").strip() or local_path.name or "OpenCloud"
+    name = display_text(display_names.get(index, "").strip() or local_path.name or "OpenCloud")
     paused = parse_bool(paused_values.get(index, "false"))
     spaces.append(
         Space(
@@ -229,11 +377,15 @@ def default_socket_path() -> Path:
 def canonical_socket_path(value: str) -> str:
   if not value:
     return ""
-  return os.path.normpath(value.rstrip("/"))
+  raw = str(value)
+  if len(raw) > MAX_PATH_CHARS:
+    return ""
+  normalized = os.path.normpath(raw.rstrip("/"))
+  return normalized if len(normalized) <= MAX_PATH_CHARS else ""
 
 
 def map_socket_state(value: str) -> str:
-  token = str(value or "").strip().upper().replace("-", "_")
+  token = bounded_string(value, 64).strip().upper().replace("-", "_")
   if token in {"OK", "UP_TO_DATE", "UPTODATE"}:
     return "up_to_date"
   if token in {"SYNC", "SYNCING", "NEW", "SYNCFILE_STATUS_SYNC"}:
@@ -254,6 +406,8 @@ def parse_socket_line(
     pathless_index: int,
 ) -> tuple[str, str, str, int]:
   """Return (space id, state, version, next pathless index)."""
+  if len(line.encode("utf-8", errors="replace")) > MAX_SOCKET_LINE_BYTES:
+    return "", "", "", pathless_index
   clean = line.strip("\r\n\0 ")
   if not clean:
     return "", "", "", pathless_index
@@ -262,11 +416,13 @@ def parse_socket_line(
     return "", "", "", pathless_index
   action = action.upper()
   if action == "VERSION":
-    return "", "", payload.strip(), pathless_index
+    return "", "", display_text(payload.strip(), MAX_VERSION_CHARS), pathless_index
   if action != "STATUS":
     return "", "", "", pathless_index
 
   status_token, path_separator, response_path = payload.partition(":")
+  if len(status_token) > 64 or len(response_path) > MAX_PATH_CHARS:
+    return "", "", "", pathless_index
   state = map_socket_state(status_token)
   space_id = ""
   if path_separator:
@@ -284,7 +440,10 @@ def query_socket(
     total_timeout: float = SOCKET_TOTAL_TIMEOUT,
 ) -> SocketResult:
   result = SocketResult()
-  space_list = list(spaces)
+  space_list = list(spaces)[:MAX_SPACES]
+  if len(str(socket_path)) > MAX_PATH_CHARS:
+    result.error_code = "socket_path_invalid"
+    return result
   if not socket_path.exists():
     result.error_code = "socket_missing"
     return result
@@ -302,6 +461,9 @@ def query_socket(
 
     pending = bytearray()
     pathless_index = 0
+    received_bytes = 0
+    received_lines = 0
+    limit_exceeded = False
     while time.monotonic() < deadline:
       remaining = max(0.01, deadline - time.monotonic())
       client.settimeout(min(0.1, remaining))
@@ -313,31 +475,63 @@ def query_socket(
         continue
       if not chunk:
         break
+      received_bytes += len(chunk)
+      if received_bytes > MAX_SOCKET_BYTES:
+        limit_exceeded = True
+        break
       pending.extend(chunk)
+      if b"\n" not in pending and len(pending) > MAX_SOCKET_LINE_BYTES:
+        limit_exceeded = True
+        break
       while b"\n" in pending:
         raw_line, _, rest = pending.partition(b"\n")
         pending = bytearray(rest)
+        received_lines += 1
+        if received_lines > MAX_SOCKET_LINES or len(raw_line) > MAX_SOCKET_LINE_BYTES:
+          limit_exceeded = True
+          break
         line = raw_line.decode("utf-8", errors="replace")
         space_id, state, version, pathless_index = parse_socket_line(
             line, ordered_paths, path_to_space, pathless_index
         )
         if version:
-          result.version = version
+          result.version = bounded_string(version, MAX_VERSION_CHARS)
           version_parts = version.split(":")
           if len(version_parts) > 1:
-            result.protocol_version = version_parts[-1]
+            result.protocol_version = display_text(
+                version_parts[-1], MAX_PROTOCOL_VERSION_CHARS
+            )
         if space_id:
           result.states[space_id] = state
+      if limit_exceeded:
+        break
       if len(result.states) >= len(space_list) and result.version:
         break
 
-    if pending:
+    if limit_exceeded:
+      result.states.clear()
+      result.version = ""
+      result.protocol_version = ""
+      result.error_code = "socket_response_limit"
+    elif pending:
+      received_lines += 1
+      if received_lines > MAX_SOCKET_LINES or len(pending) > MAX_SOCKET_LINE_BYTES:
+        result.states.clear()
+        result.version = ""
+        result.protocol_version = ""
+        result.error_code = "socket_response_limit"
+        return result
       line = pending.decode("utf-8", errors="replace")
       space_id, state, version, _ = parse_socket_line(
           line, ordered_paths, path_to_space, pathless_index
       )
       if version:
-        result.version = version
+        result.version = bounded_string(version, MAX_VERSION_CHARS)
+        version_parts = version.split(":")
+        if len(version_parts) > 1:
+          result.protocol_version = display_text(
+              version_parts[-1], MAX_PROTOCOL_VERSION_CHARS
+          )
       if space_id:
         result.states[space_id] = state
   except (OSError, UnicodeError):
@@ -364,11 +558,14 @@ def read_log_tail(path: Path, max_bytes: int = MAX_LOG_BYTES) -> str:
 
 
 def safe_relative_path(value: str) -> str:
+  if len(str(value or "")) > MAX_PATH_CHARS:
+    return ""
   clean = value.strip().replace("\\", "/").lstrip("/")
   parts = [part for part in clean.split("/") if part not in {"", "."}]
   if any(part == ".." for part in parts):
     return ""
-  return "/".join(parts)
+  result = "/".join(parts)
+  return result if len(result) <= MAX_PATH_CHARS else ""
 
 
 def safe_absolute_path(root: Path, relative_path: str) -> str:
@@ -379,7 +576,8 @@ def safe_absolute_path(root: Path, relative_path: str) -> str:
     candidate.relative_to(root.resolve(strict=False))
   except ValueError:
     return ""
-  return str(candidate)
+  result = str(candidate)
+  return result if len(result) <= MAX_PATH_CHARS else ""
 
 
 def instruction_action(value: str) -> str:
@@ -418,16 +616,18 @@ def result_name(value: str) -> str:
 
 
 def sanitize_detail(value: str) -> str:
-  clean = " ".join(str(value or "").replace("\0", " ").split())
+  clean = display_text(value, MAX_WARNING_MESSAGE_CHARS)
   clean = re.sub(r"https?://\S+", "server request", clean)
   return clean[:240]
 
 
 def parse_activity_line(line: str, space: Space) -> dict | None:
+  if len(line) > MAX_LOG_LINE_CHARS:
+    return None
   if " | " not in line:
     return None
   parts = [part.strip() for part in line.split("|")]
-  if len(parts) < 4:
+  if len(parts) < 4 or len(parts) > MAX_LOG_FIELDS:
     return None
   occurred_ts = parse_timestamp(parts[0])
   if not occurred_ts:
@@ -467,7 +667,7 @@ def parse_activity_line(line: str, space: Space) -> dict | None:
   return {
       "occurredTs": occurred_ts,
       "spaceId": space.id,
-      "name": Path(relative_path).name,
+      "name": display_text(Path(relative_path).name, MAX_DISPLAY_CHARS),
       "relativePath": relative_path,
       "absolutePath": absolute_path,
       "fromPath": from_path,
@@ -482,7 +682,9 @@ def parse_activity_line(line: str, space: Space) -> dict | None:
 def parse_space_log(space: Space, max_bytes: int = MAX_LOG_BYTES) -> list[dict]:
   content = read_log_tail(space.local_path / LOG_NAME, max_bytes=max_bytes)
   activities: list[dict] = []
-  for line in content.splitlines():
+  for line in content.splitlines()[-MAX_LOG_LINES:]:
+    if len(line) > MAX_LOG_LINE_CHARS:
+      continue
     marker = RUN_MARKER.match(line)
     if marker:
       timestamp = parse_timestamp(marker.group("timestamp"))
@@ -494,10 +696,13 @@ def parse_space_log(space: Space, max_bytes: int = MAX_LOG_BYTES) -> list[dict]:
     activity = parse_activity_line(line, space)
     if activity:
       activities.append(activity)
+      if len(activities) > MAX_ACTIVITY_LIMIT:
+        activities.pop(0)
   return activities
 
 
 def collect_log_activity(spaces: Iterable[Space], limit: int) -> list[dict]:
+  limit = max(1, min(MAX_ACTIVITY_LIMIT, int(limit)))
   values: list[dict] = []
   seen: set[tuple] = set()
   for space in spaces:
@@ -520,11 +725,14 @@ def collect_log_activity(spaces: Iterable[Space], limit: int) -> list[dict]:
 
 
 def scan_local_usage(spaces: Iterable[Space], limit: int) -> tuple[int, list[dict], list[dict]]:
+  limit = max(1, min(MAX_ACTIVITY_LIMIT, int(limit)))
   total = 0
   sequence = 0
   recent: list[tuple[int, int, dict]] = []
   seen_files: set[tuple[int, int]] = set()
   warnings: list[dict] = []
+  scanned_files = 0
+  scan_limit_reached = False
   for space in spaces:
     space_total = 0
     if not space.exists:
@@ -537,6 +745,13 @@ def scan_local_usage(spaces: Iterable[Space], limit: int) -> tuple[int, list[dic
             name for name in dirs if not os.path.islink(os.path.join(current_root, name))
         ]
         for name in files:
+          scanned_files += 1
+          if scanned_files > MAX_SCANNED_FILES:
+            warnings.append(warning(
+                "folder_scan_limit", "The local usage scan reached its safe file limit"
+            ))
+            scan_limit_reached = True
+            break
           if name == LOG_NAME or name.startswith((".sync_journal.db", "._sync_journal.db")):
             continue
           file_path = os.path.join(current_root, name)
@@ -552,13 +767,18 @@ def scan_local_usage(spaces: Iterable[Space], limit: int) -> tuple[int, list[dic
           seen_files.add(identity)
           total += stat.st_size
           space_total += stat.st_size
-          relative_path = os.path.relpath(file_path, space.local_path).replace(os.sep, "/")
+          relative_path = safe_relative_path(
+              os.path.relpath(file_path, space.local_path).replace(os.sep, "/")
+          )
+          absolute_path = safe_absolute_path(space.local_path, relative_path)
+          if not relative_path or not absolute_path:
+            continue
           row = {
               "occurredTs": int(stat.st_mtime),
               "spaceId": space.id,
-              "name": name,
+              "name": display_text(name, MAX_DISPLAY_CHARS),
               "relativePath": relative_path,
-              "absolutePath": file_path,
+              "absolutePath": absolute_path,
               "fromPath": "",
               "action": "modified",
               "direction": "local",
@@ -572,9 +792,13 @@ def scan_local_usage(spaces: Iterable[Space], limit: int) -> tuple[int, list[dic
             heapq.heappush(recent, heap_entry)
           else:
             heapq.heappushpop(recent, heap_entry)
+        if scan_limit_reached:
+          break
     except OSError:
       warnings.append(warning("folder_scan_failed", "A sync folder could not be scanned", spaceId=space.id))
     space.local_usage_bytes = space_total
+    if scan_limit_reached:
+      break
   rows = [item[2] for item in sorted(recent, reverse=True)]
   return total, rows, warnings
 
@@ -614,27 +838,44 @@ def account_state(account: Account, spaces: list[Space], client_state: str) -> s
 
 def serialize_account(account: Account) -> dict:
   return {
-      "id": account.id,
-      "host": account.host,
-      "url": account.url,
+      "id": bounded_string(account.id, MAX_IDENTIFIER_CHARS),
+      "host": display_text(account.host, MAX_HOST_CHARS),
+      "url": bounded_string(account.url, MAX_URL_CHARS),
       "signedOut": account.signed_out,
-      "state": account.state,
+      "state": bounded_enum(account.state, CLIENT_STATES, "unknown"),
   }
 
 
 def serialize_space(space: Space) -> dict:
   return {
-      "id": space.id,
-      "accountId": space.account_id,
-      "name": space.name,
-      "localPath": str(space.local_path),
+      "id": bounded_string(space.id, MAX_IDENTIFIER_CHARS),
+      "accountId": bounded_string(space.account_id, MAX_IDENTIFIER_CHARS),
+      "name": display_text(space.name, MAX_DISPLAY_CHARS),
+      "localPath": bounded_string(str(space.local_path), MAX_PATH_CHARS),
       "exists": space.exists,
       "paused": space.paused,
-      "state": space.state,
-      "stateSource": space.state_source,
-      "lastRunStartedTs": space.last_run_started_ts,
-      "lastCompletedSyncTs": space.last_completed_sync_ts,
-      "localUsageBytes": space.local_usage_bytes,
+      "state": bounded_enum(space.state, SPACE_STATES, "unknown"),
+      "stateSource": bounded_enum(space.state_source, STATE_SOURCES, "none"),
+      "lastRunStartedTs": bounded_nonnegative_int(space.last_run_started_ts),
+      "lastCompletedSyncTs": bounded_nonnegative_int(space.last_completed_sync_ts),
+      "localUsageBytes": None if space.local_usage_bytes is None
+      else bounded_nonnegative_int(space.local_usage_bytes),
+  }
+
+
+def serialize_activity(activity: dict) -> dict:
+  return {
+      "occurredTs": bounded_nonnegative_int(activity.get("occurredTs")),
+      "spaceId": bounded_string(activity.get("spaceId"), MAX_IDENTIFIER_CHARS),
+      "name": display_text(activity.get("name"), MAX_DISPLAY_CHARS),
+      "relativePath": bounded_string(activity.get("relativePath"), MAX_PATH_CHARS),
+      "absolutePath": bounded_string(activity.get("absolutePath"), MAX_PATH_CHARS),
+      "fromPath": bounded_string(activity.get("fromPath"), MAX_PATH_CHARS),
+      "action": bounded_enum(activity.get("action"), ACTIVITY_ACTIONS, "update"),
+      "direction": bounded_enum(activity.get("direction"), ACTIVITY_DIRECTIONS, "local"),
+      "result": bounded_enum(activity.get("result"), ACTIVITY_RESULTS, "unknown"),
+      "detail": display_text(activity.get("detail"), MAX_WARNING_MESSAGE_CHARS),
+      "source": bounded_enum(activity.get("source"), ACTIVITY_SOURCES, "local_mtime"),
   }
 
 
@@ -647,7 +888,7 @@ def build_snapshot(
     running_checker: Callable[[], bool] = process_running,
     socket_query: Callable[[Iterable[Space], Path], SocketResult] = query_socket,
 ) -> dict:
-  limit = max(1, min(100, int(limit)))
+  limit = max(1, min(MAX_ACTIVITY_LIMIT, int(limit)))
   accounts, spaces, warnings = discover_configuration(config_path)
   installed = binary_finder("opencloud") is not None
   running = running_checker() if installed else False
@@ -669,6 +910,10 @@ def build_snapshot(
 
   if socket_result.error_code == "socket_unavailable" and running:
     warnings.append(warning("socket_unavailable", "OpenCloud is running but its status socket is unavailable"))
+  elif socket_result.error_code == "socket_response_limit":
+    warnings.append(warning(
+        "socket_response_limit", "OpenCloud returned more socket status data than can be processed safely"
+    ))
 
   for space in spaces:
     if space.paused:
@@ -722,7 +967,7 @@ def build_snapshot(
       "warningCount": states.count("warning"),
       "errorCount": states.count("error"),
       "unknownCount": states.count("unknown"),
-      "lastCompletedSyncTs": last_completed,
+      "lastCompletedSyncTs": bounded_nonnegative_int(last_completed),
   }
 
   return {
@@ -732,18 +977,38 @@ def build_snapshot(
       "detailsIncluded": details_included,
       "installed": installed,
       "client": {
-          "state": client_state,
+          "state": bounded_enum(client_state, CLIENT_STATES, "unavailable"),
           "running": running,
           "socketReachable": socket_result.reachable,
-          "version": socket_result.version,
-          "protocolVersion": socket_result.protocol_version,
+          "version": display_text(socket_result.version, MAX_VERSION_CHARS),
+          "protocolVersion": display_text(
+              socket_result.protocol_version, MAX_PROTOCOL_VERSION_CHARS
+          ),
       },
-      "accounts": [serialize_account(account) for account in accounts],
+      "accounts": [serialize_account(account) for account in accounts[:MAX_ACCOUNTS]],
       "aggregate": aggregate,
-      "spaces": [serialize_space(space) for space in spaces],
-      "activities": activities,
-      "localUsageBytes": local_usage_bytes,
-      "warnings": warnings,
+      "spaces": [serialize_space(space) for space in spaces[:MAX_SPACES]],
+      "activities": [serialize_activity(activity) for activity in activities[:MAX_ACTIVITY_LIMIT]],
+      "localUsageBytes": None if local_usage_bytes is None
+      else bounded_nonnegative_int(local_usage_bytes),
+      "warnings": warnings[:MAX_WARNINGS],
+  }
+
+
+def encode_snapshot(snapshot: dict) -> str:
+  encoded = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+  if len(encoded.encode("utf-8")) > MAX_OUTPUT_BYTES:
+    raise InputLimitError("output_limit_exceeded", "OpenCloud status exceeds the safe output limit")
+  return encoded
+
+
+def failure_snapshot(code: str, message: str) -> dict:
+  return {
+      "schemaVersion": SCHEMA_VERSION,
+      "ok": False,
+      "generatedTs": int(time.time()),
+      "errorCode": bounded_string(code, MAX_WARNING_CODE_CHARS),
+      "error": display_text(message, MAX_WARNING_MESSAGE_CHARS),
   }
 
 
@@ -769,16 +1034,15 @@ def main(argv: list[str] | None = None) -> int:
         config_path=args.config,
         socket_path=args.socket,
     )
-    print(json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")))
+    print(encode_snapshot(snapshot))
     return 0
+  except InputLimitError as error:
+    print(encode_snapshot(failure_snapshot(error.code, error.message)))
+    return 1
   except Exception:
-    fallback = {
-        "schemaVersion": SCHEMA_VERSION,
-        "ok": False,
-        "generatedTs": int(time.time()),
-        "error": "Could not collect OpenCloud status",
-    }
-    print(json.dumps(fallback, separators=(",", ":")))
+    print(encode_snapshot(failure_snapshot(
+        "status_collection_failed", "Could not collect OpenCloud status"
+    )))
     return 1
 
 

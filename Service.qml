@@ -15,6 +15,7 @@ Item {
   property bool manualRequestActive: false
   property bool followupDetails: false
   property bool statusTimedOut: false
+  property bool statusOutputExceeded: false
   property bool quitTimedOut: false
   property string currentMode: "status"
   property string desiredClientState: ""
@@ -40,6 +41,8 @@ Item {
   readonly property string statusJson: JSON.stringify(snapshot)
   readonly property bool busy: statusProcess.running || quitProcess.running || desiredClientState !== ""
   readonly property bool controlBusy: quitProcess.running || desiredClientState !== ""
+  readonly property int maxStatusOutputBytes: 2 * 1024 * 1024
+  readonly property int maxStatusErrorBytes: 64 * 1024
   readonly property int refreshIntervalSec: Math.max(10, Math.min(3600,
     parseInt(settings.refreshIntervalSec || 60, 10)))
   readonly property int pollIntervalMs: panelOpen || syncing || desiredClientState !== ""
@@ -91,6 +94,7 @@ Item {
     }
     currentMode = details ? "details" : "status"
     statusTimedOut = false
+    statusOutputExceeded = false
     statusProcess.command = [
       "python3", helperPath,
       "--mode", currentMode,
@@ -289,12 +293,39 @@ Item {
   Process {
     id: statusProcess
     command: []
-    stdout: StdioCollector { id: statusOutput; waitForEnd: true }
-    stderr: StdioCollector { id: statusError; waitForEnd: true }
+    stdout: StdioCollector {
+      id: statusOutput
+      waitForEnd: true
+      onDataChanged: {
+        if (data.byteLength <= root.maxStatusOutputBytes || root.statusOutputExceeded) return
+        root.statusOutputExceeded = true
+        if (statusProcess.running) statusProcess.running = false
+      }
+    }
+    stderr: StdioCollector {
+      id: statusError
+      waitForEnd: true
+      onDataChanged: {
+        if (data.byteLength <= root.maxStatusErrorBytes || root.statusOutputExceeded) return
+        root.statusOutputExceeded = true
+        if (statusProcess.running) statusProcess.running = false
+      }
+    }
     onExited: function(exitCode) {
       statusTimeout.stop()
       if (root.statusTimedOut) {
         root.statusTimedOut = false
+        return
+      }
+      if (root.statusOutputExceeded
+          || statusOutput.data.byteLength > root.maxStatusOutputBytes
+          || statusError.data.byteLength > root.maxStatusErrorBytes) {
+        root.statusOutputExceeded = false
+        root.lastError = "OpenCloud status response exceeded the safe size limit"
+        root.actionStatus = ""
+        root.followupDetails = false
+        root.finishManualRefresh(false)
+        messageTimer.restart()
         return
       }
       var parsed = Model.parseStatus(statusOutput.text)

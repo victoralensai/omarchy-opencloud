@@ -193,6 +193,7 @@ Panel {
     iconComponent: Component {
       Text {
         id: barGlyph
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: "󰅟"
         color: root.barIconColor
@@ -278,6 +279,7 @@ Panel {
               iconOpacity: service.installed ? 1.0 : 0.55
               iconComponent: Component {
                 Text {
+                  textFormat: Text.PlainText
                   text: "󰅟"
                   color: root.iconColor
                   font.family: root.fontFamily
@@ -298,6 +300,7 @@ Panel {
                   PanelToolTip {
                     visible: clientSwitch.containsMouse
                     text: header.hint
+                    contentItem.textFormat: Text.PlainText
                     fontFamily: hero.fontFamily
                   }
                 }
@@ -306,6 +309,7 @@ Panel {
           }
 
           Text {
+            textFormat: Text.PlainText
             visible: service.actionStatus !== "" || service.lastError !== ""
               || (service.warnings.length > 0 && service.accounts.length > 0)
             width: parent.width
@@ -431,6 +435,7 @@ Panel {
             }
 
             Text {
+              textFormat: Text.PlainText
               visible: service.activities.length === 0
               width: parent.width
               text: service.spaces.length === 0 ? "No sync spaces configured." : "No sync activity recorded yet."
@@ -497,6 +502,7 @@ Panel {
       spacing: Style.space(8)
 
       Text {
+        textFormat: Text.PlainText
         text: service.installed ? "󰒓" : "󰅙"
         color: root.foreground
         font.family: root.fontFamily
@@ -507,6 +513,7 @@ Panel {
         Layout.fillWidth: true
         spacing: Style.space(1)
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: setupRow.heading
           color: root.foreground
@@ -515,6 +522,7 @@ Panel {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: setupRow.detail
           color: root.dim
@@ -564,6 +572,7 @@ Panel {
       spacing: Style.space(8)
 
       Text {
+        textFormat: Text.PlainText
         text: "󰖟"
         color: root.stateColor(accountRow.state)
         font.family: root.fontFamily
@@ -573,6 +582,7 @@ Panel {
         Layout.fillWidth: true
         spacing: Style.space(1)
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: String(accountRow.account && accountRow.account.host || "OpenCloud")
           color: root.foreground
@@ -582,6 +592,7 @@ Panel {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: Model.stateLabel(accountRow.state)
           color: root.stateColor(accountRow.state)
@@ -592,7 +603,7 @@ Panel {
       }
       PanelActionButton {
         iconText: "󰖟"
-        tooltipText: "Open " + String(accountRow.account && accountRow.account.host || "server")
+        tooltipText: "Open account server"
         foreground: root.foreground
         fontFamily: root.fontFamily
         enabled: Model.safeWebUrl(accountRow.account && accountRow.account.url) !== ""
@@ -630,6 +641,7 @@ Panel {
       spacing: Style.space(8)
 
       Text {
+        textFormat: Text.PlainText
         text: Model.stateGlyph(spaceRow.state)
         color: root.stateColor(spaceRow.state)
         font.family: root.fontFamily
@@ -639,6 +651,7 @@ Panel {
         Layout.fillWidth: true
         spacing: Style.space(1)
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: String(spaceRow.space && spaceRow.space.name || "Sync space")
           color: root.foreground
@@ -647,6 +660,7 @@ Panel {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: Model.stateLabel(spaceRow.state) + " · "
             + (Number(spaceRow.space && spaceRow.space.lastCompletedSyncTs || 0) > 0
@@ -658,6 +672,7 @@ Panel {
         }
       }
       Text {
+        textFormat: Text.PlainText
         visible: spaceRow.space && spaceRow.space.localUsageBytes !== null
           && spaceRow.space.localUsageBytes !== undefined
         text: visible ? Model.formatBytes(spaceRow.space.localUsageBytes) : ""
@@ -699,6 +714,7 @@ Panel {
       spacing: Style.space(8)
 
       Text {
+        textFormat: Text.PlainText
         text: Model.activityGlyph(activityRow.activity)
         color: activityRow.attention ? root.urgent : root.foreground
         font.family: root.fontFamily
@@ -708,6 +724,7 @@ Panel {
         Layout.fillWidth: true
         spacing: Style.space(1)
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: String(activityRow.activity && activityRow.activity.name || "Activity")
           color: activityRow.attention ? root.urgent : root.foreground
@@ -716,6 +733,7 @@ Panel {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           Layout.fillWidth: true
           text: Model.activitySubtitle(activityRow.activity, service.spaces)
           color: root.dim
@@ -724,6 +742,7 @@ Panel {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           visible: String(activityRow.activity && activityRow.activity.detail || "") !== ""
           Layout.fillWidth: true
           text: String(activityRow.activity && activityRow.activity.detail || "")
@@ -743,6 +762,7 @@ Panel {
     spacing: Style.space(8)
 
     Text {
+      textFormat: Text.PlainText
       text: parent.label
       color: root.foreground
       opacity: 0.6
@@ -755,6 +775,7 @@ Panel {
       height: 1
     }
     Text {
+      textFormat: Text.PlainText
       text: parent.value
       color: root.foreground
       font.family: root.fontFamily

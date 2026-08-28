@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "victor.opencloud",
   "name": "OpenCloud",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Victor",
   "license": "MIT",
   "description": "OpenCloud status, local storage usage, controls, and recent synced files.",

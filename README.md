@@ -105,6 +105,10 @@ the machine unless you explicitly retrieve or share the IPC JSON output.
 
 Server links are limited to HTTP(S), file paths are encoded before opening, log
 details are length-limited, and URLs found inside error details are removed.
+The helper rejects oversized configuration or socket input and caps every
+returned collection and string. The shell independently caps helper stdout,
+validates and normalizes the JSON schema, and renders helper-controlled labels
+as plain text.
 
 ## Development
 
